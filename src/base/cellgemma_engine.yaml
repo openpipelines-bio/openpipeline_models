@@ -1,0 +1,28 @@
+# Docker engine for the components that load the CellGemma model
+# (perturbation/cellgemma_generate).
+#
+# CellGemma uses the Gemma 4 architecture (Gemma4ForCausalLM), which needs
+# transformers 5; the geneformer engine pins transformers 4.46 and cannot be
+# shared. The checkpoint was saved with transformers 5.18.0.dev0
+# (generation_config.json of google/cellgemma-e4b at commit 6212145).
+# transformers 5.25 requires torch >= 2.6.
+#
+# The model weights (15.6 GB) are not part of the image; they are passed with
+# --model, like the Geneformer models.
+#
+# The pytorch image ships torch in the system python of Ubuntu 24.04, which is
+# marked externally managed (PEP 668); PIP_BREAK_SYSTEM_PACKAGES lets pip
+# install into it next to torch.
+image: pytorch/pytorch:2.10.0-cuda12.8-cudnn9-runtime
+setup:
+  - type: docker
+    env:
+      - PIP_BREAK_SYSTEM_PACKAGES=1
+  - type: apt
+    packages:
+      - procps
+  - type: python
+    packages:
+      - transformers~=5.25.0
+      - safetensors>=0.4
+      - pandas>=2.2
