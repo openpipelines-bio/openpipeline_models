@@ -1,0 +1,97 @@
+name: combine_screens
+namespace: "perturbation"
+scope: "public"
+description: |
+  Combine two or more ranked screens into one ranking.
+
+  Reads ranked CSV files such as `--output_ranked` of
+  `workflows/perturbation/cellgemma_screen` or of
+  `workflows/perturbation/geneformer_insilico`, and joins them on an id
+  column per screen (for example `target_gene` for a CellGemma knockdown
+  screen and `gene_name` for a Geneformer screen). Every rank is normalised
+  by the number of rows of its screen, so 1/n is the best and 1 the worst.
+  The combined score is minus the log10 of the harmonic mean of the
+  normalised ranks, as for the target-drug concordance of the CellGemma
+  preprint (section M.4.1): a strong hit in one screen still surfaces, but
+  support from every screen counts most. A higher score is better.
+
+  With `--join inner`, only ids ranked in every screen are kept. With
+  `--join outer`, an id missing from a screen gets the worst normalised rank
+  there, 1.
+
+  This component is not part of any workflow; run it by hand once the
+  screens to combine are done.
+authors:
+  - __merge__: /src/authors/marilyn_degraeve.yaml
+    roles: [ author, maintainer ]
+argument_groups:
+  - name: Inputs
+    arguments:
+      - name: "--input"
+        type: file
+        multiple: true
+        description: Ranked CSV files, one per screen.
+        direction: input
+        required: true
+        example: [cellgemma_ranked.csv, geneformer_ranked.csv]
+      - name: "--names"
+        type: string
+        multiple: true
+        required: false
+        description: Name of every screen, in the order of `--input`. Defaults to `screen_1`, `screen_2`, ...
+        example: [cellgemma, geneformer]
+      - name: "--id_columns"
+        type: string
+        multiple: true
+        default: ["id"]
+        description: Column to join on, one per screen or one for all.
+        example: [target_gene, gene_name]
+      - name: "--rank_columns"
+        type: string
+        multiple: true
+        default: ["rank"]
+        description: Column with the rank (1 is the best), one per screen or one for all.
+  - name: Options
+    arguments:
+      - name: "--join"
+        type: string
+        default: "inner"
+        choices: ["inner", "outer"]
+        description: Keep the ids ranked in every screen, or in any.
+      - name: "--top_n"
+        type: integer
+        required: false
+        min: 1
+        description: Keep only this number of top combined ids.
+  - name: Outputs
+    arguments:
+      - name: "--output"
+        type: file
+        description: |
+          CSV file with the columns `rank`, `id`, `score`, `harmonic_mean`
+          and per screen `<name>_rank` and `<name>_normalised_rank`.
+        direction: output
+        required: true
+        example: combined.csv
+resources:
+  - type: python_script
+    path: script.py
+  - path: /src/utils/setup_logger.py
+test_resources:
+  - type: python_script
+    path: test.py
+engines:
+  - type: docker
+    image: python:3.12-slim
+    setup:
+      - type: apt
+        packages:
+          - procps
+      - type: python
+        __merge__: /src/base/requirements/anndata_mudata.yaml
+    __merge__: [/src/base/requirements/python_test_setup.yaml, .]
+runners:
+  - type: executable
+  - type: nextflow
+    directives:
+      label: [singlecpu, lowmem, lowdisk]
