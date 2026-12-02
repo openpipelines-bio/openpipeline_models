@@ -20,6 +20,8 @@ openpipeline_models x.x.x (unreleased)
 
 * `perturbation/combine_screens`: added a component to combine ranked screens, e.g. a CellGemma and a Geneformer screen, by the harmonic mean of their normalised ranks; not part of any workflow (PR #9).
 
+* `workflows/perturbation/cellgemma_screen`: added a workflow to screen perturbations with CellGemma from disease and healthy clusters, with a `--dry_run` that stops before the GPU step (PR #10).
+
 ## MINOR CHANGES
 
 * `dimred/geneformer_embeddings_extract`: accept a fine-tuned Geneformer cell classifier as `--model`; the model type is read from its `config.json` (PR #7).

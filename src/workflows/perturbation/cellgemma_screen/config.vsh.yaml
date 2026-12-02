@@ -1,0 +1,313 @@
+name: "cellgemma_screen"
+namespace: "workflows/perturbation"
+scope: "public"
+description: |
+  Virtual perturbation screen with CellGemma: which knockdowns, drugs or
+  cytokines are predicted to move disease cells towards the healthy state.
+
+  A sibling of `workflows/perturbation/geneformer_insilico`, starting from the
+  same point: raw counts and a clustering in which a human picked the disease
+  and healthy clusters. No embedding is needed.
+
+  Steps:
+    1. label the disease and healthy cells from one or two clusterings
+       (`perturbation/label_cells`)
+    2. QC filter both groups (`perturbation/sample_cells`)
+    3. aggregate the cells into CellGemma micro-pseudobulks on the CellGemma
+       gene vocabulary (`convert/to_cellgemma_pseudobulk`)
+    4. without `--signature` or `--readout_gene`: the disease versus healthy
+       signature of the pseudobulks (`perturbation/expression_signature`)
+    5. one prompt per perturbation and source profile of the disease
+       pseudobulks (`transform/cellgemma_prompt`), in files of `--batch_size`
+       prompts. With `--dry_run` the workflow stops here.
+    6. per file, on a GPU: `--n_repeats` predictions per prompt
+       (`perturbation/cellgemma_generate`)
+    7. gather the files, score every prediction against the signature or
+       `--readout_gene` and rank the perturbations by replicate consistency
+       (`perturbation/cellgemma_score`)
+
+  The model's ranked gene lists are scored directly; no expression decoder is
+  applied. Run with `--dry_run` first to check the prompts and their number:
+  every prompt costs `--n_repeats` generations of up to `--max_new_tokens`
+  tokens.
+authors:
+  - __merge__: /src/authors/marilyn_degraeve.yaml
+    roles: [ author, maintainer ]
+argument_groups:
+  - name: Inputs
+    arguments:
+      - name: "--input"
+        type: file
+        required: true
+        description: h5mu file with raw counts and the clusterings in `.obs`.
+        example: dataset.h5mu
+      - name: "--modality"
+        description: Which modality to process.
+        type: string
+        default: "rna"
+        required: false
+      - name: "--layer"
+        type: string
+        required: false
+        description: Layer holding the raw counts. Defaults to `.X`.
+      - name: "--var_gene_names"
+        type: string
+        required: false
+        description: |
+          `.var` column holding the gene symbols, used for the QC and to map
+          the genes on the CellGemma vocabulary. Defaults to the `.var` index.
+      - name: "--model"
+        type: file
+        required: true
+        description: |
+          Directory with the CellGemma model, as downloaded from
+          https://huggingface.co/google/cellgemma-e4b. Its `kg_sentences.json`
+          is the gene vocabulary and the source of the knowledge graph
+          sentences; with `--dry_run`, only that file is read.
+        example: cellgemma-e4b
+  - name: Perturbations
+    arguments:
+      - name: "--perturbations"
+        type: file
+        required: false
+        description: |
+          TSV file with one perturbation per row, see
+          `transform/cellgemma_prompt`. Columns: `id` and `type` (knockdown,
+          activation, cytokine, drug or text), `name`, `gene`, `smiles`,
+          `concentration` and `description`.
+        example: perturbations.tsv
+      - name: "--knockdown_all"
+        type: boolean_true
+        description: Add a knockdown of every vocabulary gene expressed in the disease pseudobulks.
+      - name: "--mean_delta"
+        type: file
+        required: false
+        description: |
+          `mean_delta_global.json` of one of the CellGemma decoders, for
+          `Mean Global prediction:`. Without it the mean shift is zero.
+        example: cellgemma-e4b/decoders/k562/mean_delta_global.json
+  - name: Cell labels
+    arguments:
+      - name: "--obs_cluster"
+        type: string
+        required: true
+        description: "`.obs` column holding the clustering the rules select from."
+        example: "geneformer_integration_leiden_1.0"
+      - name: "--obs_reference"
+        type: string
+        required: false
+        description: "`.obs` column holding a second clustering, used by the reference cluster rules."
+      - name: "--disease_clusters"
+        type: string
+        required: true
+        multiple: true
+        description: Values of `--obs_cluster` that select disease cells.
+        example: ["7"]
+      - name: "--disease_reference_clusters"
+        type: string
+        required: false
+        multiple: true
+        description: Values of `--obs_reference` the disease cells must also have.
+      - name: "--healthy_clusters"
+        type: string
+        required: true
+        multiple: true
+        description: Values of `--obs_cluster` that select healthy cells.
+        example: ["1"]
+      - name: "--healthy_reference_clusters"
+        type: string
+        required: false
+        multiple: true
+        description: Values of `--obs_reference` the healthy cells must also have.
+  - name: Cell selection
+    arguments:
+      - name: "--skip_qc"
+        type: boolean_true
+        description: Skip the outlier filter.
+      - name: "--nmads"
+        type: double
+        default: 5
+        description: Number of median absolute deviations beyond which a cell is a QC outlier.
+      - name: "--nmads_mt"
+        type: double
+        default: 3
+        description: Same as `--nmads`, for the percentage of mitochondrial counts.
+      - name: "--pct_mt_max"
+        type: double
+        default: 8.0
+        description: Cells with a higher percentage of mitochondrial counts are QC outliers.
+      - name: "--min_genes"
+        type: integer
+        default: 0
+        description: Disease cells must express more than this number of genes.
+      - name: "--n_disease_cells"
+        type: integer
+        required: false
+        description: Number of disease cells to use. Defaults to all that pass the filters.
+      - name: "--sample_seed"
+        type: integer
+        default: 45
+        description: Seed of the disease cell sampling.
+  - name: Pseudobulk options
+    arguments:
+      - name: "--obs_batch"
+        type: string
+        required: false
+        description: "`.obs` column with a batch or donor; cells are only aggregated within one."
+      - name: "--n_cells"
+        type: integer
+        default: 3
+        min: 1
+        description: Number of cells per pseudobulk.
+      - name: "--n_pcs"
+        type: integer
+        default: 50
+        description: Number of principal components of the pseudobulk clustering.
+      - name: "--max_cells_per_chunk"
+        type: integer
+        default: 2000
+        description: Maximum number of cells of one linear sum assignment.
+      - name: "--target_library_size"
+        type: double
+        required: false
+        description: Library size to scale the pseudobulks to. Defaults to their median.
+      - name: "--min_pseudobulks"
+        type: integer
+        default: 3
+        description: Drop conditions with fewer pseudobulks.
+  - name: Prompt options
+    arguments:
+      - name: "--source_mode"
+        type: string
+        default: "mean"
+        choices: ["mean", "each"]
+        description: Perturb the mean of the disease pseudobulks, or each of them.
+      - name: "--max_sources"
+        type: integer
+        required: false
+        description: With `--source_mode each`, sample at most this number of disease pseudobulks.
+      - name: "--n_source_genes"
+        type: integer
+        default: 1000
+        description: Number of genes in `Source:` and `Mean Global prediction:`.
+      - name: "--batch_size"
+        type: integer
+        default: 100
+        min: 1
+        description: Number of prompts per parallel branch.
+      - name: "--dry_run"
+        type: boolean_true
+        description: Stop after writing the prompts; no GPU step runs.
+  - name: Generation options
+    arguments:
+      - name: "--n_repeats"
+        type: integer
+        default: 10
+        description: Number of predictions per prompt.
+      - name: "--temperature"
+        type: double
+        default: 0.7
+        description: Sampling temperature.
+      - name: "--max_new_tokens"
+        type: integer
+        default: 8192
+        description: Maximum number of generated tokens per prediction.
+      - name: "--forward_batch_size"
+        type: integer
+        default: 10
+        description: Number of predictions of one prompt sampled together.
+      - name: "--generate_seed"
+        type: integer
+        default: 0
+        description: Seed of the sampling.
+  - name: Scoring options
+    arguments:
+      - name: "--signature"
+        type: file
+        required: false
+        description: |
+          TSV file with a `gene` column and `--signature_column`, to score
+          against instead of the computed disease versus healthy signature.
+        example: signature.tsv
+      - name: "--readout_gene"
+        type: string
+        required: false
+        description: Score a single gene instead of a signature.
+      - name: "--readout_direction"
+        type: string
+        default: "up"
+        choices: ["up", "down"]
+        description: Whether `--readout_gene` should go up or down.
+      - name: "--signature_column"
+        type: string
+        default: "score"
+        description: Column of the signature to correlate with.
+      - name: "--signature_max_qvalue"
+        type: double
+        required: false
+        description: Only use the signature genes with a `qvalue` below this value.
+      - name: "--top_n"
+        type: integer
+        required: false
+        description: Put this number of top ranked perturbations in `--output_top`, whether they pass or not.
+  - name: Outputs
+    arguments:
+      - name: "--output_pseudobulk"
+        type: file
+        required: true
+        direction: output
+        description: The pseudobulks, see `convert/to_cellgemma_pseudobulk`.
+        example: pseudobulk.h5mu
+      - name: "--output_signature"
+        type: file
+        required: false
+        direction: output
+        description: The computed disease versus healthy signature; not written with `--signature` or `--readout_gene`.
+        example: signature.tsv
+      - name: "--output_prompts"
+        type: file
+        required: true
+        direction: output
+        description: Directory with the prompt files.
+        example: prompts
+      - name: "--output_generated"
+        type: file
+        required: false
+        multiple: true
+        direction: output
+        description: The ranked gene lists of every prompt file; not written with `--dry_run`.
+        example: generated_*.tsv
+      - name: "--output_ranked"
+        type: file
+        required: false
+        direction: output
+        description: Every perturbation, ranked; not written with `--dry_run`.
+        example: screen_ranked.csv
+      - name: "--output_top"
+        type: file
+        required: false
+        direction: output
+        description: The top of `--output_ranked`; not written with `--dry_run`.
+        example: screen_top.csv
+dependencies:
+  - name: perturbation/label_cells
+  - name: perturbation/sample_cells
+  - name: convert/to_cellgemma_pseudobulk
+  - name: perturbation/expression_signature
+  - name: transform/cellgemma_prompt
+  - name: perturbation/cellgemma_generate
+  - name: perturbation/cellgemma_score
+resources:
+  - type: nextflow_script
+    path: main.nf
+    entrypoint: run_wf
+  - type: file
+    path: /src/workflows/utils/
+test_resources:
+  - type: nextflow_script
+    path: test.nf
+    entrypoint: test_wf
+  - path: /resources_test/pbmc_1k_protein_v3
+  - path: /resources_test/cellgemma
+runners:
+  - type: nextflow
