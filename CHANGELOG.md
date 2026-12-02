@@ -16,6 +16,10 @@ openpipeline_models x.x.x (unreleased)
 
 * `workflows/embedding_model/geneformer_finetune`: added a workflow to fine-tune a Geneformer model on disease and healthy cells, with one hyperparameter search per number of frozen layers (PR #7).
 
+* `convert/to_cellgemma_pseudobulk`, `perturbation/expression_signature`, `transform/cellgemma_prompt`, `perturbation/cellgemma_generate`, `perturbation/cellgemma_score`: added components for a CellGemma virtual perturbation screen: aggregate cells into balanced k-means micro-pseudobulks, compute a disease versus healthy signature, build CellGemma prompts for knockdowns, activations, cytokines and drugs, generate the ranked gene lists on a GPU and rank the perturbations by replicate-consistent signature reversal (PR #9).
+
+* `perturbation/combine_screens`: added a component to combine ranked screens, e.g. a CellGemma and a Geneformer screen, by the harmonic mean of their normalised ranks; not part of any workflow (PR #9).
+
 ## MINOR CHANGES
 
 * `dimred/geneformer_embeddings_extract`: accept a fine-tuned Geneformer cell classifier as `--model`; the model type is read from its `config.json` (PR #7).

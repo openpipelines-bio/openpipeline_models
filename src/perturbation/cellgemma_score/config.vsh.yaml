@@ -1,0 +1,121 @@
+name: cellgemma_score
+namespace: "perturbation"
+scope: "public"
+description: |
+  Score and rank the perturbations of a CellGemma screen.
+
+  Reads the ranked gene lists of `perturbation/cellgemma_generate`. Every
+  generation (one perturbation, one source profile, one repeat) is a
+  replicate. A replicate's predicted response gives each listed gene the value
+  `sign x (L - rank + 1) / L`, with `L` the number of listed genes, and every
+  other gene 0. The replicate is scored in one of two ways:
+    --signature     reversal: minus the Spearman correlation between the
+                    predicted response and the `--signature_column` of the
+                    signature, over the signature genes. Positive when the
+                    perturbation is predicted to move the cells against the
+                    signature (with a disease minus healthy signature: towards
+                    healthy).
+    --readout_gene  the predicted response of that gene, negated with
+                    `--readout_direction down`.
+  This uses the ranked lists only; no expression decoder is applied.
+
+  Per perturbation, the mean `mu` and standard deviation `sigma` of the `M`
+  replicate scores give the replicate-consistency statistic of the CellGemma
+  preprint (eq. M.15): `t = mu / max(sigma / sqrt(M), 0.001)`, standardised
+  over all perturbations to `z`. Perturbations are ranked by `t`. A
+  perturbation passes when `mu > 0` and `z > 0`.
+
+  `--output_top` holds the first `--top_n` perturbations, or without
+  `--top_n`, every perturbation that passes.
+authors:
+  - __merge__: /src/authors/marilyn_degraeve.yaml
+    roles: [ author, maintainer ]
+argument_groups:
+  - name: Inputs
+    arguments:
+      - name: "--input"
+        type: file
+        multiple: true
+        description: Ranked gene list TSV files of `perturbation/cellgemma_generate`.
+        direction: input
+        required: true
+        example: [generated_00001.tsv, generated_00002.tsv]
+      - name: "--signature"
+        type: file
+        required: false
+        description: |
+          TSV file with a `gene` column and `--signature_column`, e.g. the
+          output of `perturbation/expression_signature`. Give this or
+          `--readout_gene`.
+        example: signature.tsv
+      - name: "--readout_gene"
+        type: string
+        required: false
+        description: Score a single gene instead of a signature.
+        example: GPNMB
+  - name: Options
+    arguments:
+      - name: "--signature_column"
+        type: string
+        default: "score"
+        description: Column of `--signature` to correlate with.
+      - name: "--signature_max_qvalue"
+        type: double
+        required: false
+        min: 0
+        max: 1
+        description: Only use the signature genes with a `qvalue` below this value.
+      - name: "--readout_direction"
+        type: string
+        default: "up"
+        choices: ["up", "down"]
+        description: Whether `--readout_gene` should go up or down.
+      - name: "--top_n"
+        type: integer
+        required: false
+        min: 1
+        description: Put this number of top ranked perturbations in `--output_top`, whether they pass or not.
+  - name: Outputs
+    arguments:
+      - name: "--output_ranked"
+        type: file
+        description: |
+          CSV file with the columns `rank`, `perturbation_id`, `type`, `name`,
+          `target_gene`, `mean`, `sd`, `n_replicates`, `t`, `z` and `pass`.
+        direction: output
+        required: true
+        example: screen_ranked.csv
+      - name: "--output_top"
+        type: file
+        description: CSV file with the top of `--output_ranked`.
+        direction: output
+        required: true
+        example: screen_top.csv
+      - name: "--output_replicates"
+        type: file
+        description: CSV file with the score of every replicate.
+        direction: output
+        required: false
+        example: screen_replicates.csv
+resources:
+  - type: python_script
+    path: script.py
+  - path: /src/utils/setup_logger.py
+test_resources:
+  - type: python_script
+    path: test.py
+engines:
+  - type: docker
+    image: python:3.12-slim
+    setup:
+      - type: apt
+        packages:
+          - procps
+      - type: python
+        __merge__: /src/base/requirements/anndata_mudata.yaml
+    __merge__: [/src/base/requirements/python_test_setup.yaml, .]
+runners:
+  - type: executable
+  - type: nextflow
+    directives:
+      label: [singlecpu, midmem, lowdisk]
