@@ -83,7 +83,7 @@ test_resources:
   - path: /resources_test/geneformer
 engines:
   - type: docker
-    __merge__: [/src/base/geneformer_engine.yaml, /src/base/requirements/python_test_setup.yaml, .]
+    __merge__: [/src/base/geneformer_engine.yaml, .]
 runners:
   - type: executable
   - type: nextflow
