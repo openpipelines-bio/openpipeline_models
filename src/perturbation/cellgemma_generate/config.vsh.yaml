@@ -1,0 +1,116 @@
+name: cellgemma_generate
+namespace: "perturbation"
+scope: "public"
+description: |
+  Generate CellGemma predictions: a signed, ranked list of residual
+  differentially expressed genes per prompt and repeat.
+
+  Reads the JSON lines prompts of `transform/cellgemma_prompt`, wraps each in
+  the Gemma 4 turn format of the model card
+  (`<bos><|turn>user\n{prompt}<turn|>\n<|turn>model\n`) and samples
+  `--n_repeats` completions per prompt at `--temperature`. The other sampling
+  settings (top-k, top-p) come from the model's `generation_config.json`.
+
+  The completions are parsed as in the model card: whitespace separated
+  tokens starting with `+` (up) or `-` (down) whose gene is in the gene
+  vocabulary. The rank is the position in the parsed list; a gene listed
+  again later in the same completion is dropped. A completion without any
+  gene gives one row with rank 0 and an empty gene, so every repeat is kept.
+
+  Runs on the first CUDA device when there is one, otherwise on the CPU
+  (only practical for small test models). The full model needs about 18 GB
+  of GPU memory in bfloat16.
+authors:
+  - __merge__: /src/authors/marilyn_degraeve.yaml
+    roles: [ author, maintainer ]
+argument_groups:
+  - name: Inputs
+    arguments:
+      - name: "--input"
+        type: file
+        description: JSON lines prompt file of `transform/cellgemma_prompt`.
+        direction: input
+        required: true
+        example: prompts_00001.jsonl
+      - name: "--model"
+        type: file
+        description: |
+          Directory with the CellGemma model, as downloaded from
+          https://huggingface.co/google/cellgemma-e4b (weights, tokenizer,
+          `generation_config.json` and `kg_sentences.json`).
+        direction: input
+        required: true
+        example: cellgemma-e4b
+      - name: "--gene_vocabulary"
+        type: file
+        required: false
+        description: |
+          Genes to keep from the completions: a JSON file whose keys or items
+          are gene symbols, or a text file with one symbol per line. Defaults
+          to the keys of `kg_sentences.json` in `--model`.
+        example: kg_sentences.json
+  - name: Generation options
+    arguments:
+      - name: "--n_repeats"
+        type: integer
+        default: 10
+        min: 1
+        description: Number of completions per prompt (`M` in the preprint).
+      - name: "--temperature"
+        type: double
+        default: 0.7
+        min: 0
+        description: Sampling temperature.
+      - name: "--max_new_tokens"
+        type: integer
+        default: 8192
+        min: 1
+        description: Maximum number of generated tokens per completion.
+      - name: "--forward_batch_size"
+        type: integer
+        default: 10
+        min: 1
+        description: Number of completions of one prompt sampled together.
+      - name: "--dtype"
+        type: string
+        default: "auto"
+        choices: ["auto", "bfloat16", "float32"]
+        description: Weight precision; `auto` is bfloat16 on a GPU and float32 on the CPU.
+      - name: "--seed"
+        type: integer
+        default: 0
+        description: Seed of the sampling. A prompt is sampled with `--seed` plus the CRC32 of its `prompt_id`, so its predictions do not depend on the prompt file it is in.
+  - name: Outputs
+    arguments:
+      - name: "--output"
+        type: file
+        description: |
+          TSV file with one row per listed gene: `prompt_id`,
+          `perturbation_id`, `type`, `name`, `target_gene`, `source_id`,
+          `repeat`, `rank`, `response_gene` and `sign` (1 or -1).
+        direction: output
+        required: true
+        example: generated.tsv
+      - name: "--output_text"
+        type: file
+        description: JSON lines file with the raw completion of every prompt and repeat.
+        direction: output
+        required: false
+        example: generated.jsonl
+resources:
+  - type: python_script
+    path: script.py
+  - path: /src/utils/setup_logger.py
+  - path: /src/utils/cellgemma_genes.py
+test_resources:
+  - type: python_script
+    path: test.py
+  - path: /resources_test/cellgemma
+engines:
+  - type: docker
+    __merge__: [/src/base/cellgemma_engine.yaml, /src/base/requirements/python_test_setup.yaml, .]
+runners:
+  - type: executable
+  - type: nextflow
+    directives:
+      label: [midcpu, highmem, middisk, gpu]

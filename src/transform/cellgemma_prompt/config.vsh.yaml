@@ -1,0 +1,150 @@
+name: cellgemma_prompt
+namespace: "transform"
+scope: "public"
+description: |
+  Build CellGemma prompts: one per perturbation and source profile.
+
+  Follows the prompt format of the CellGemma model card
+  (https://huggingface.co/google/cellgemma-e4b), in this order: the fixed
+  preamble, the perturbation, `Source:` (the top `--n_source_genes` genes of
+  the source profile, highest first), `Mean Global prediction:` (the same for
+  `max(0, source + mean delta)`) and `Target:`. The turn markers of the chat
+  template are added by `perturbation/cellgemma_generate`.
+
+  The source profiles are the pseudobulks of `--source_group` in the output of
+  `convert/to_cellgemma_pseudobulk`: their mean (`--source_mode mean`, one
+  prompt per perturbation) or each pseudobulk (`--source_mode each`).
+
+  The perturbations come from the `--perturbations` table and/or, with
+  `--knockdown_all`, one knockdown per gene of `--kg_sentences` that is
+  expressed in the mean source profile. Perturbation text per `type`:
+    knockdown   "Gene knockdown: " + knowledge graph sentence of `gene`
+    activation  "Gene activation: " + knowledge graph sentence of `gene`
+    cytokine    knowledge graph sentence of `gene` (starts with the gene name)
+    drug        "Drug name:", "Drug SMILES:", "Concentration:" and, when given,
+                "Drug description:" lines
+    text        `name` as plain text, e.g. a clinical treatment
+  For knockdown, activation and cytokine, `gene` can hold several genes
+  joined by `+`, written one after another.
+
+  The prompts are written as JSON lines files of at most `--prompts_per_file`
+  prompts each, to scatter the generation.
+authors:
+  - __merge__: /src/authors/marilyn_degraeve.yaml
+    roles: [ author, maintainer ]
+argument_groups:
+  - name: Inputs
+    arguments:
+      - name: "--input"
+        type: file
+        description: Pseudobulk h5mu file of `convert/to_cellgemma_pseudobulk`.
+        direction: input
+        required: true
+        example: pseudobulk.h5mu
+      - name: "--modality"
+        description: Which modality from the input MuData file to process.
+        type: string
+        default: "rna"
+        required: false
+      - name: "--obs_group"
+        type: string
+        default: "perturbation_group"
+        description: "`.obs` column holding the groups."
+      - name: "--source_group"
+        type: string
+        default: "disease"
+        description: Value of `--obs_group` of the pseudobulks to perturb.
+      - name: "--perturbations"
+        type: file
+        required: false
+        description: |
+          TSV file with one perturbation per row. Columns: `id` and `type`
+          (required), `name`, `gene`, `smiles`, `concentration` (with units,
+          e.g. `0.5 uM`) and `description`, as needed by the type.
+        example: perturbations.tsv
+      - name: "--kg_sentences"
+        type: file
+        required: false
+        description: |
+          `kg_sentences.json` of the CellGemma model repository: the STRING
+          knowledge graph sentence of every gene. Required for knockdown,
+          activation and cytokine perturbations.
+        example: kg_sentences.json
+      - name: "--mean_delta"
+        type: file
+        required: false
+        description: |
+          `mean_delta_global.json` of one of the CellGemma decoders, the
+          dataset-wide mean shift added to the source for
+          `Mean Global prediction:`. Without it the shift is zero and
+          `Mean Global prediction:` repeats `Source:`.
+        example: decoders/k562/mean_delta_global.json
+  - name: Options
+    arguments:
+      - name: "--knockdown_all"
+        type: boolean_true
+        description: Add a knockdown of every gene of `--kg_sentences` expressed in the mean source profile.
+      - name: "--source_mode"
+        type: string
+        default: "mean"
+        choices: ["mean", "each"]
+        description: Use the mean of the source pseudobulks, or each of them.
+      - name: "--max_sources"
+        type: integer
+        required: false
+        min: 1
+        description: With `--source_mode each`, sample at most this number of pseudobulks.
+      - name: "--seed"
+        type: integer
+        default: 0
+        description: Seed of the `--max_sources` sampling.
+      - name: "--n_source_genes"
+        type: integer
+        default: 1000
+        min: 1
+        description: Number of genes in `Source:` and `Mean Global prediction:`.
+      - name: "--prompts_per_file"
+        type: integer
+        default: 100
+        min: 1
+        description: Maximum number of prompts per output file.
+  - name: Outputs
+    arguments:
+      - name: "--output"
+        type: file
+        direction: output
+        required: true
+        description: |
+          Directory with the JSON lines prompt files. Every line holds
+          `prompt_id`, `perturbation_id`, `type`, `name`, `gene`, `source_id`
+          and `prompt`.
+        example: prompts
+      - name: "--output_files"
+        type: file
+        direction: output
+        required: true
+        description: CSV file with the columns `name` and `filename` of the prompt files in `--output`.
+        example: prompt_files.csv
+resources:
+  - type: python_script
+    path: script.py
+  - path: /src/utils/setup_logger.py
+  - path: /src/utils/cellgemma_genes.py
+test_resources:
+  - type: python_script
+    path: test.py
+engines:
+  - type: docker
+    image: python:3.12-slim
+    setup:
+      - type: apt
+        packages:
+          - procps
+      - type: python
+        __merge__: /src/base/requirements/anndata_mudata.yaml
+    __merge__: [/src/base/requirements/python_test_setup.yaml, .]
+runners:
+  - type: executable
+  - type: nextflow
+    directives:
+      label: [singlecpu, lowmem, lowdisk]

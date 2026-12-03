@@ -1,0 +1,154 @@
+name: to_cellgemma_pseudobulk
+namespace: "convert"
+scope: "public"
+description: |
+  Aggregate cells into CellGemma micro-pseudobulks: balanced k-means in PCA
+  space, raw counts summed, library size normalised and log1p transformed.
+
+  This follows the preprocessing CellGemma was trained on (CellGemma preprint,
+  section M.2.2). Every condition (a value of `--obs_group`, within a value of
+  `--obs_batch` when given) is processed separately:
+    1. the genes are mapped to upper case symbols and, with
+       `--gene_vocabulary`, subset to the CellGemma gene vocabulary
+    2. the cells of the condition are normalised per cell, log1p transformed
+       and projected on their first `--n_pcs` principal components
+    3. the cells are split into chunks of at most `--max_cells_per_chunk`
+       cells by recursive bisection along the main axis of the PCA space
+    4. within a chunk, the cells are partitioned into clusters of exactly
+       `--n_cells` cells: k-means centres, then a linear sum assignment of
+       the cells to `--n_cells` slots per centre on the Euclidean distance,
+       repeated until the assignment is stable. Cells that do not fill a
+       complete cluster are left out.
+    5. the raw counts of each cluster are summed
+
+  Conditions with fewer than `--min_pseudobulks` pseudobulks are dropped. The
+  summed counts are scaled to `--target_library_size` (default: the median
+  library size of the pseudobulks) and log1p transformed.
+
+  The output holds one observation per pseudobulk, with the normalised values
+  in `.X` and the summed counts in `.layers["counts"]`.
+authors:
+  - __merge__: /src/authors/marilyn_degraeve.yaml
+    roles: [ author, maintainer ]
+argument_groups:
+  - name: Inputs
+    arguments:
+      - name: "--input"
+        type: file
+        description: Input h5mu file with raw counts.
+        direction: input
+        required: true
+        example: input.h5mu
+      - name: "--modality"
+        description: Which modality from the input MuData file to process.
+        type: string
+        default: "rna"
+        required: false
+      - name: "--input_layer"
+        type: string
+        required: false
+        description: "`.layers` key holding the raw counts. Defaults to `.X`."
+      - name: "--var_gene_names"
+        type: string
+        required: false
+        description: "`.var` column holding the gene symbols. Defaults to the `.var` index."
+      - name: "--obs_group"
+        type: string
+        default: "perturbation_group"
+        description: "`.obs` column holding the conditions to aggregate separately."
+      - name: "--groups"
+        type: string
+        multiple: true
+        default: ["disease", "healthy"]
+        description: Values of `--obs_group` to aggregate. Other cells are ignored.
+      - name: "--obs_batch"
+        type: string
+        required: false
+        description: |
+          `.obs` column holding a batch or donor. When given, cells are only
+          aggregated with cells of the same batch.
+      - name: "--obs_filter"
+        type: string
+        required: false
+        description: "Boolean `.obs` column; only the cells where it is true are aggregated."
+        example: "perturbation_selected"
+      - name: "--gene_vocabulary"
+        type: file
+        required: false
+        description: |
+          Genes to keep: a JSON file whose keys (object) or items (array) are
+          the gene symbols, such as `kg_sentences.json` of the CellGemma model
+          repository, or a text file with one symbol per line. Defaults to all
+          genes.
+        example: kg_sentences.json
+  - name: Options
+    arguments:
+      - name: "--n_cells"
+        type: integer
+        default: 3
+        min: 1
+        description: Number of cells per pseudobulk (`k` in the preprint).
+      - name: "--n_pcs"
+        type: integer
+        default: 50
+        min: 1
+        description: Number of principal components of the clustering.
+      - name: "--max_cells_per_chunk"
+        type: integer
+        default: 2000
+        min: 2
+        description: |
+          Maximum number of cells of one linear sum assignment. The
+          assignment scales with the cube of this number.
+      - name: "--target_library_size"
+        type: double
+        required: false
+        min: 1
+        description: |
+          Library size to scale every pseudobulk to (`S` in the preprint).
+          Defaults to the median library size of the pseudobulks.
+      - name: "--min_pseudobulks"
+        type: integer
+        default: 3
+        min: 1
+        description: Drop conditions with fewer pseudobulks.
+      - name: "--seed"
+        type: integer
+        default: 0
+        description: Seed of the PCA and k-means.
+  - name: Outputs
+    arguments:
+      - name: "--output"
+        type: file
+        description: |
+          Output h5mu file with the pseudobulks in `--modality`. `.obs` holds
+          `--obs_group`, `--obs_batch` (when given), `n_cells` and
+          `library_size`; `.uns["cellgemma_pseudobulk"]` holds the settings.
+        direction: output
+        required: true
+        example: pseudobulk.h5mu
+    __merge__: [., /src/base/h5_compression_argument.yaml]
+resources:
+  - type: python_script
+    path: script.py
+  - path: /src/utils/setup_logger.py
+  - path: /src/utils/cellgemma_genes.py
+  - path: /src/utils/compress_h5mu.py
+test_resources:
+  - type: python_script
+    path: test.py
+engines:
+  - type: docker
+    image: python:3.12-slim
+    setup:
+      - type: apt
+        packages:
+          - procps
+      - type: python
+        __merge__: [/src/base/requirements/anndata_mudata.yaml, /src/base/requirements/scanpy.yaml, .]
+    __merge__: [/src/base/requirements/python_test_setup.yaml, .]
+runners:
+  - type: executable
+  - type: nextflow
+    directives:
+      label: [midcpu, midmem, lowdisk]

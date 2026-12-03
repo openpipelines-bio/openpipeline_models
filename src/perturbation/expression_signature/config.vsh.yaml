@@ -1,0 +1,88 @@
+name: expression_signature
+namespace: "perturbation"
+scope: "public"
+description: |
+  Gene expression signature of disease versus healthy pseudobulks.
+
+  Reads the pseudobulks of `convert/to_cellgemma_pseudobulk` and tests every
+  gene with a two-sided Wilcoxon rank-sum (Mann-Whitney U) test between the
+  disease and healthy pseudobulks, as in the CellGemma preprocessing
+  (preprint section M.2.2). The p-values are corrected over all genes with the
+  Benjamini-Hochberg procedure.
+
+  The output table has one row per gene, sorted by `score`:
+    lfc            mean disease value minus mean healthy value, in the log1p
+                   space of the input (a natural log fold change)
+    score          signed normal score of the test, positive when the gene is
+                   higher in disease
+    pvalue, qvalue raw and Benjamini-Hochberg adjusted p-value
+  Genes with the same value in every pseudobulk get a score of 0 and a
+  p-value of 1.
+authors:
+  - __merge__: /src/authors/marilyn_degraeve.yaml
+    roles: [ author, maintainer ]
+argument_groups:
+  - name: Inputs
+    arguments:
+      - name: "--input"
+        type: file
+        description: Pseudobulk h5mu file of `convert/to_cellgemma_pseudobulk`.
+        direction: input
+        required: true
+        example: pseudobulk.h5mu
+      - name: "--modality"
+        description: Which modality from the input MuData file to process.
+        type: string
+        default: "rna"
+        required: false
+      - name: "--obs_group"
+        type: string
+        default: "perturbation_group"
+        description: "`.obs` column holding the groups."
+      - name: "--group_disease"
+        type: string
+        default: "disease"
+        description: Value of `--obs_group` of the disease pseudobulks.
+      - name: "--group_healthy"
+        type: string
+        default: "healthy"
+        description: Value of `--obs_group` of the healthy pseudobulks.
+  - name: Options
+    arguments:
+      - name: "--min_pseudobulks"
+        type: integer
+        default: 2
+        min: 2
+        description: Fail when either group has fewer pseudobulks.
+  - name: Outputs
+    arguments:
+      - name: "--output"
+        type: file
+        description: |
+          TSV file with the columns `gene`, `lfc`, `score`, `pvalue`, `qvalue`,
+          `mean_disease` and `mean_healthy`.
+        direction: output
+        required: true
+        example: signature.tsv
+resources:
+  - type: python_script
+    path: script.py
+  - path: /src/utils/setup_logger.py
+test_resources:
+  - type: python_script
+    path: test.py
+engines:
+  - type: docker
+    image: python:3.12-slim
+    setup:
+      - type: apt
+        packages:
+          - procps
+      - type: python
+        __merge__: /src/base/requirements/anndata_mudata.yaml
+    __merge__: [/src/base/requirements/python_test_setup.yaml, .]
+runners:
+  - type: executable
+  - type: nextflow
+    directives:
+      label: [singlecpu, lowmem, lowdisk]
